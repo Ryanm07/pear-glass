@@ -1,5 +1,5 @@
 //! `--remover`: fecha o programa e apaga o que ele deixou no computador, menos o proprio executavel.
-use crate::{inicio, linguas::fala, tap};
+use crate::{inicio, opcoes::fala, tap};
 use std::time::{Duration, Instant};
 use windows::{
     Win32::{Foundation::*, UI::WindowsAndMessaging::*},

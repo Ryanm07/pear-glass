@@ -234,7 +234,7 @@ pub struct Texto {
 pub fn medir(texto: &str, fonte: PCWSTR, altura: i32, peso: i32) -> i32 {
     unsafe {
         let dc = CreateCompatibleDC(None);
-        let f = CreateFontW(-altura, 0, 0, 0, peso, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, crate::linguas::fonte(texto, fonte));
+        let f = CreateFontW(-altura, 0, 0, 0, peso, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, fonte);
         let antes = SelectObject(dc, f.into());
         let s: Vec<u16> = texto.encode_utf16().collect();
         let mut t = SIZE::default();
@@ -254,7 +254,7 @@ pub fn escrever(w: i32, h: i32, textos: &[Texto]) -> Option<Vec<u8>> {
         for x in textos {
             SetTextColor(t.dc, COLORREF(x.tom as u32 * 0x010101));
             let f = CreateFontW(-x.altura, 0, 0, 0, x.peso, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, crate::linguas::fonte(&x.texto, x.fonte));
+                CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, x.fonte);
             let antes = SelectObject(t.dc, f.into());
             let mut s: Vec<u16> = x.texto.encode_utf16().collect();
             let mut c = x.caixa;

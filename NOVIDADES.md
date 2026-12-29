@@ -1,10 +1,5 @@
 # Novidades
 
-## 0.9.0-beta.4
-
-- Seis idiomas novos, além de português e inglês: espanhol, francês, alemão, russo, japonês e chinês simplificado. O programa segue o Windows, e dá para escolher outro no alto dos ajustes.
-- Com uma janela maximizada, o ícone da dock agora cresce até o tamanho de sempre e passa por cima da janela, como no Mac. Antes ele crescia pouco e ficava preso na faixa de baixo.
-
 ## 0.9.0-beta.3
 
 - Vidro fosco nas Configurações do Windows. Vem desligado.
