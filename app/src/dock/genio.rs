@@ -657,6 +657,8 @@ impl Genio {
                 c.tiras.push(tira.cast()?);
             }
             let m = &d.monitor;
+            // O efeito fica logo atras da dock: com uma janela "sempre por cima" na frente dela, ele voaria escondido.
+            let _ = SetWindowPos(d.vidro, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             SetWindowPos(self.over, Some(d.vidro), m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_NOACTIVATE | SWP_SHOWWINDOW)
         }
     }

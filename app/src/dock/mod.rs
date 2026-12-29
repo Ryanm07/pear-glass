@@ -1,7 +1,7 @@
 //! Dock propria, opcional e desligada de fabrica.
 //! `Doca` guarda os apps e as molas; `Palco` e a parte que depende da placa de video e pode ser refeita a qualquer hora.
 pub mod apps;
-mod cardapio;
+pub mod cardapio;
 pub mod curva;
 pub mod entrada;
 mod estado;
@@ -18,7 +18,7 @@ use crate::{
     atras::Atras,
     gpu::{Constantes, Desenho, Gpu, Peca, Prateleira, Superficie, Textura, Tipo},
     janela::{self, Texto},
-    opcoes::fala,
+    linguas::fala,
     toque::Toque,
     volume::Mola,
 };
@@ -126,6 +126,8 @@ pub struct Tela {
     abrir: Option<(String, POINT)>,
     /// Ultima vez que o menu estava aberto.
     com_menu: Option<Instant>,
+    /// O ponteiro ja estava nela no quadro anterior.
+    estava: bool,
     /// Tamanho de agora: vai ate o escolhido, ou menos quando uma janela maximizada encosta nela.
     tamanho: Mola,
     /// O escolhido nos ajustes.
@@ -332,7 +334,7 @@ impl Doca {
         mudou
     }
     /// A logo e a lupa na frente, depois os apps, e o relogio no fim.
-    fn arrumar(&mut self) {
+    pub fn arrumar(&mut self) {
         let c = &mut self.comum;
         // Antes da primeira lista de apps nao ha o que arrumar.
         if !c.pronta {
@@ -391,6 +393,7 @@ impl Tela {
             lugar: RECT::default(),
             abrir: None,
             com_menu: None,
+            estava: false,
             tamanho: Mola { x: fator, v: 0.0 },
             fator,
             beira, recuo: Mola::default(), chamada: false, espera: None,
@@ -653,10 +656,17 @@ impl Tela {
             gpu.liberar();
             return Ok(true);
         }
-        let m = Medidas { icone: ICONE * k, vao: VAO * k, zoom: ZOOM, alcance: ALCANCE * k };
+        let m = Medidas { icone: ICONE * k, vao: VAO * k, zoom: aumento(k / e, c.fator.min(cabe)), alcance: ALCANCE * k };
 
         // Pergunta ao Windows quem esta embaixo do ponteiro: um menu por cima da dock nao pode mexer nela.
         let dentro = self.entrada.contem(p) && unsafe { WindowFromPoint(p) } == self.entrada.h;
+        // Uma janela "sempre por cima" pode ter ficado na frente: o icone crescido sairia por tras dela.
+        if dentro && !self.estava {
+            for h in [c.vidro, self.entrada.h] {
+                let _ = unsafe { SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+            }
+        }
+        self.estava = dentro;
         let meio = w / 2.0;
         // Com o menu aberto a dock fica parada do jeito que estava, com o dono dele crescido.
         let com_menu = self.abrir.is_some() || menu_aberto(c);
@@ -933,6 +943,12 @@ fn encolhida(faixa: f32, fator: f32) -> f32 {
     if faixa < ALTA * 0.4 { 0.6 } else { faixa / ALTA }.min(fator)
 }
 
+/// Quantas vezes o icone cresce. Encolhida, so um pouco mais: o bastante para a ponta passar por cima da janela.
+/// Crescer ate o tamanho de sempre daria quase tres vezes o icone, e assusta.
+fn aumento(agora: f32, inteira: f32) -> f32 {
+    ZOOM * (inteira / agora.max(0.05)).clamp(1.0, 1.2)
+}
+
 /// Quanto do comprimento da tela a dock pode alcancar, em 100%: ela, o que estica com o ponteiro e o balao na ponta.
 fn comprimento(icones: f32, fator: f32) -> f32 {
     (icones * (ICONE + VAO) + 2.0 * PONTA + 2.0 * ALCANCE * (ZOOM - 1.0)) * fator + NOME.0
@@ -1124,6 +1140,18 @@ mod testes {
             assert_eq!((encolhida(0.0, f), encolhida(200.0, f)), (0.6, f));
         }
         assert_eq!(encolhida(70.0, MENOR), MENOR);
+    }
+    #[test]
+    fn encolhida_cresce_so_um_pouco_mais() {
+        for f in [MENOR, 1.0, MAIOR] {
+            let p = encolhida(48.0, f);
+            assert_eq!(aumento(f, f), ZOOM);
+            assert!(aumento(p, f) < 2.0 && aumento(p, f) * p <= ZOOM * f + 0.001);
+        }
+        // A ponta passa da faixa de 48 que sobra embaixo da janela maximizada.
+        let p = encolhida(48.0, 1.0);
+        assert!((BAIXO + ICONE * aumento(p, 1.0)) * p > 48.0);
+        assert_eq!(aumento(1.0, 0.5), ZOOM);
     }
     #[test]
     fn a_maior_cabe_na_janela_dela() {

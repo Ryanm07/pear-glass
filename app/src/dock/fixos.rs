@@ -1,6 +1,6 @@
 //! Os icones que sao da propria dock: a logo do Windows, sempre a primeira, e a lupa da busca, que da para tirar.
 use super::tipos::App;
-use crate::opcoes::fala;
+use crate::linguas::fala;
 use windows::{
     Win32::{Foundation::*, System::{Com::*, Variant::VARIANT}, UI::{Accessibility::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*}},
     core::*,

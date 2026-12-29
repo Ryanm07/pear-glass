@@ -1,5 +1,12 @@
 # Novidades
 
+## 0.9.0-beta.5
+
+- Seis idiomas novos, além de português e inglês: espanhol, francês, alemão, russo, japonês e chinês simplificado. O programa segue o Windows, e dá para escolher outro no alto dos ajustes.
+- Com uma janela maximizada, o ícone da dock agora passa por cima dela ao crescer, como no Mac, mesmo que ela seja do tipo "sempre por cima".
+- O efeito gênio também aparece por cima dessas janelas. Antes ele passava escondido atrás delas.
+- A beta.4 ficou no ar por pouco tempo e foi retirada: nela o ícone crescia demais. Use esta no lugar.
+
 ## 0.9.0-beta.3
 
 - Vidro fosco nas Configurações do Windows. Vem desligado.

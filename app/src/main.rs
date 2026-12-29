@@ -10,6 +10,7 @@ mod freio;
 mod gpu;
 mod inicio;
 mod janela;
+mod linguas;
 mod medidor;
 mod musica;
 mod opcoes;
@@ -29,7 +30,7 @@ use flutuante::{Casas, Coluna, Faixa};
 use captura::{Captura, Pedaco};
 use dock::{Alvo, Doca, Palco, genio::Genio};
 use freio::Freio;
-use opcoes::fala;
+use linguas::fala;
 use gpu::Gpu;
 use painel::Painel;
 use som::Som;
@@ -478,6 +479,7 @@ fn rodar() -> Result<()> {
         let _ = std::fs::remove_file(parado());
         let mut vivo = Some(vivo);
         let mut aj = Ajustes::ler();
+        linguas::usar(aj.lingua);
         R.with(|r| {
             r.painel.set(!quieto);
             r.msg_barra_criada.set(RegisterWindowMessageW(w!("TaskbarCreated")));
@@ -783,6 +785,11 @@ fn rodar() -> Result<()> {
                     inicio::ligar(l);
                     p.conferir_inicio();
                 }
+                if aj.lingua != antes.lingua {
+                    linguas::usar(aj.lingua);
+                    p.suja = true;
+                    doca.iter_mut().for_each(|d| d.arrumar());
+                }
                 if aj != antes {
                     c.barras.iter_mut().for_each(|b| b.suja = true);
                     c.soltos.iter_mut().for_each(|k| k.suja = true);
@@ -997,7 +1004,7 @@ fn rodar() -> Result<()> {
                 }
             }
             if let Some(t) = &mut c.painel {
-                match t.quadro(&c.gpu, dt, &aj, claro, escuras, p) {
+                match t.quadro(&c.gpu, dt, &aj, claro, escuras, p, clicou) {
                     Ok(v) => animando |= v,
                     Err(e) => erro = Some(e),
                 }

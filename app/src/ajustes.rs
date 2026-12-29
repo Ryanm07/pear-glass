@@ -1,5 +1,5 @@
 //! O que o usuario escolheu. Fica em `config.txt`, uma linha por ajuste.
-use crate::{dock::lado::{LADOS, Lado}, tap};
+use crate::{dock::lado::{LADOS, Lado}, linguas::LINGUAS, tap};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Ajustes {
@@ -52,11 +52,13 @@ pub struct Ajustes {
     pub luz: bool,
     /// Efeito genio ao minimizar para a dock e voltar. De fabrica nao.
     pub genio: bool,
+    /// 0 = a do Windows; de 1 em diante, a ordem de `linguas::LINGUAS`.
+    pub lingua: u8,
 }
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { vidro: true, transparencia: 0.65, borda: 0.5, brilho: 0.5, cor: 0.6, profundidade: 0.7, tinta: 0.0, matiz: 0.6, viveza: 0.8, iniciar: 0.3, ilhas: true, janelas: true, paineis: true, musica: true, ao_vivo: true, dock: false, dock2: false, lupa: true, idioma: true, lado: Lado::Baixo, tamanho: 0.5, encolhe: false, pastas: false, fosco_pasta: 0.6, configuracoes: false, luz: true, genio: false }
+        Self { vidro: true, transparencia: 0.65, borda: 0.5, brilho: 0.5, cor: 0.6, profundidade: 0.7, tinta: 0.0, matiz: 0.6, viveza: 0.8, iniciar: 0.3, ilhas: true, janelas: true, paineis: true, musica: true, ao_vivo: true, dock: false, dock2: false, lupa: true, idioma: true, lado: Lado::Baixo, tamanho: 0.5, encolhe: false, pastas: false, fosco_pasta: 0.6, configuracoes: false, luz: true, genio: false, lingua: 0 }
     }
 }
 
@@ -73,9 +75,13 @@ impl Ajustes {
             if !v.is_finite() {
                 continue;
             }
-            // O unico que nao vai de 0 a 1.
+            // Este e a lingua nao vao de 0 a 1.
             if nome.trim() == "posicao" {
                 a.lado = LADOS.get(v.max(0.0) as usize).copied().unwrap_or_default();
+                continue;
+            }
+            if nome.trim() == "lingua" {
+                a.lingua = if (0.0..=LINGUAS.len() as f32).contains(&v) { v as u8 } else { 0 };
                 continue;
             }
             let v = v.clamp(0.0, 1.0);
@@ -114,8 +120,8 @@ impl Ajustes {
 
     fn escrever(&self) -> String {
         format!(
-            "vidro={}\ntransparencia={:.2}\nborda={:.2}\nbrilho={:.2}\ncor={:.2}\nprofundidade={:.2}\ntinta={:.2}\nmatiz={:.3}\nviveza={:.2}\niniciar={:.2}\nilhas={}\njanelas={}\npaineis={}\nmusica={}\nao_vivo={}\ndock={}\ndock2={}\nlupa={}\nposicao={}\ntamanho={:.2}\nencolhe={}\nidioma={}\npastas={}\nfosco_pasta={:.2}\nconfiguracoes={}\nluz={}\ngenio={}\n",
-            self.vidro as u8, self.transparencia, self.borda, self.brilho, self.cor, self.profundidade, self.tinta, self.matiz, self.viveza, self.iniciar, self.ilhas as u8, self.janelas as u8, self.paineis as u8, self.musica as u8, self.ao_vivo as u8, self.dock as u8, self.dock2 as u8, self.lupa as u8, self.lado as u8, self.tamanho, self.encolhe as u8, self.idioma as u8, self.pastas as u8, self.fosco_pasta, self.configuracoes as u8, self.luz as u8, self.genio as u8
+            "vidro={}\ntransparencia={:.2}\nborda={:.2}\nbrilho={:.2}\ncor={:.2}\nprofundidade={:.2}\ntinta={:.2}\nmatiz={:.3}\nviveza={:.2}\niniciar={:.2}\nilhas={}\njanelas={}\npaineis={}\nmusica={}\nao_vivo={}\ndock={}\ndock2={}\nlupa={}\nposicao={}\ntamanho={:.2}\nencolhe={}\nidioma={}\npastas={}\nfosco_pasta={:.2}\nconfiguracoes={}\nluz={}\ngenio={}\nlingua={}\n",
+            self.vidro as u8, self.transparencia, self.borda, self.brilho, self.cor, self.profundidade, self.tinta, self.matiz, self.viveza, self.iniciar, self.ilhas as u8, self.janelas as u8, self.paineis as u8, self.musica as u8, self.ao_vivo as u8, self.dock as u8, self.dock2 as u8, self.lupa as u8, self.lado as u8, self.tamanho, self.encolhe as u8, self.idioma as u8, self.pastas as u8, self.fosco_pasta, self.configuracoes as u8, self.luz as u8, self.genio as u8, self.lingua
         )
     }
 
@@ -161,7 +167,7 @@ mod testes {
 
     #[test]
     fn grava_e_le_igual() {
-        let a = Ajustes { vidro: false, transparencia: 0.2, borda: 0.9, brilho: 0.0, cor: 0.1, profundidade: 1.0, tinta: 0.4, matiz: 0.125, viveza: 0.7, iniciar: 0.9, ilhas: false, janelas: false, paineis: false, musica: false, ao_vivo: false, dock: true, dock2: true, lupa: false, idioma: false, lado: Lado::Baixo, tamanho: 0.8, encolhe: true, pastas: true, fosco_pasta: 0.35, configuracoes: true, luz: false, genio: true };
+        let a = Ajustes { vidro: false, transparencia: 0.2, borda: 0.9, brilho: 0.0, cor: 0.1, profundidade: 1.0, tinta: 0.4, matiz: 0.125, viveza: 0.7, iniciar: 0.9, ilhas: false, janelas: false, paineis: false, musica: false, ao_vivo: false, dock: true, dock2: true, lupa: false, idioma: false, lado: Lado::Baixo, tamanho: 0.8, encolhe: true, pastas: true, fosco_pasta: 0.35, configuracoes: true, luz: false, genio: true, lingua: 5 };
         for lado in LADOS {
             let a = Ajustes { lado, ..a };
             assert_eq!(Ajustes::interpretar(&a.escrever()), a);
