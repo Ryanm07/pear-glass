@@ -15,7 +15,7 @@ use std::{
 use windows::{
     Win32::{
         Foundation::*,
-        Graphics::{Direct2D::Common::D2D_RECT_F, Direct3D11::*, DirectComposition::*, Dwm::*, Dxgi::Common::*, Gdi::ScreenToClient},
+        Graphics::{Direct2D::Common::D2D_RECT_F, Direct3D11::*, DirectComposition::*, Dwm::*, Dxgi::Common::*, Gdi::*},
         System::LibraryLoader::{GetProcAddress, LoadLibraryW},
         UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
@@ -32,9 +32,13 @@ const DEMORA: f32 = 0.13;
 /// E quanto o efeito leva para sair: o vidro de verdade nao e da cor exata do fundo das fatias.
 const SAI: f32 = 0.10;
 /// Quanto esperar pela janela depois do pedido, ou do clique no botao dela.
-const PACIENCIA: Duration = Duration::from_millis(400);
+const PACIENCIA: Duration = Duration::from_millis(900);
+/// Quanto a imagem parada cobre a janela depois do clique: se ela nao sumiu ate ai, volta a aparecer a de verdade.
+const COBRE: Duration = Duration::from_millis(400);
 /// Canto da janela onde os programas poem os botoes, em pontos.
 const BOTOES: (f32, f32) = (280.0, 48.0);
+/// Largura de cada botao.
+const BOTAO: f32 = 46.0;
 
 type M = [[f32; 4]; 4];
 /// Funcao da DWM que da a miniatura como uma peca de composicao. Sem nome publico: se um dia sumir, o efeito nao liga.
@@ -157,6 +161,7 @@ pub struct Destino {
 /// Uma janela pronta para o efeito.
 struct Cena {
     h: isize,
+    vidro: HWND,
     forma: Forma,
     antes: M,
     depois: M,
@@ -181,9 +186,9 @@ struct Voo {
 struct Armada {
     h: isize,
     j: RECT,
-    /// Em cima do minimizar mesmo: a cena ja esta montada, invisivel.
+    /// Em cima do minimizar mesmo, e nao so perto dele.
     certo: bool,
-    /// Apertou o botao: a cena cobre a janela, igual a ela.
+    /// Apertou o botao: a cena esta montada e, se for certo, cobre a janela, igual a ela.
     coberta: Option<Instant>,
     /// Programa em tela cheia, com a tecla do Windows apertada.
     cheia: bool,
@@ -213,6 +218,26 @@ fn moldura(h: HWND) -> Option<RECT> {
     let mut r = RECT::default();
     unsafe { DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut RECT as _, size_of::<RECT>() as u32) }.ok()?;
     (r.right - r.left > 40 && r.bottom - r.top > 40).then_some(r)
+}
+/// Para onde uma janela minimizada volta, quando ela nunca foi vista na tela.
+fn guardado(h: HWND) -> Option<RECT> {
+    unsafe {
+        let mut l = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        GetWindowPlacement(h, &mut l).ok()?;
+        // Estas medidas contam a partir da area livre do monitor principal, e nao da tela.
+        let principal = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        let (tela, livre) = (janela::monitor(principal), janela::util(principal));
+        let (dx, dy) = (livre.left - tela.left, livre.top - tela.top);
+        let n = l.rcNormalPosition;
+        let r = RECT { left: n.left + dx, top: n.top + dy, right: n.right + dx, bottom: n.bottom + dy };
+        if l.flags.contains(WPF_RESTORETOMAXIMIZED) {
+            return Some(janela::util(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST)));
+        }
+        // Em volta da janela ha uma moldura invisivel, menos em cima.
+        let b = if GetWindowLongW(h, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0 { (7.0 * janela::escala(h)).round() as i32 } else { 0 };
+        let r = RECT { left: r.left + b, right: r.right - b, bottom: r.bottom - b, ..r };
+        (r.right - r.left > 40 && r.bottom - r.top > 40).then_some(r)
+    }
 }
 fn cobre(r: &RECT, m: &RECT) -> bool {
     r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
@@ -308,7 +333,7 @@ impl Genio {
             let pronta = self.cena.as_ref().is_some_and(|c| c.h == h);
             if pronta || onde(h, &a.j).is_some_and(|d| self.montar(h, a.j, &d, escuras).is_ok()) {
                 self.lugares.insert(h, a.j);
-                self.partir(h, false, a.coberta.is_none());
+                self.partir(h, false, a.coberta.is_none() || !(a.certo || a.cheia));
             } else {
                 self.soltar(h);
             }
@@ -327,12 +352,22 @@ impl Genio {
             if mostrar && !v.volta && v.foi.is_some() {
                 let t = (v.comeco.elapsed().as_secs_f32() / IDA).min(1.0);
                 *v = Voo { h, volta: true, comeco: Instant::now() - Duration::from_secs_f32(VOLTA * (1.0 - t)), foi: None };
+                return;
             }
-            return;
+            if !mostrar && v.volta && v.foi.is_none() {
+                let t = 1.0 - (v.comeco.elapsed().as_secs_f32() / VOLTA).min(1.0);
+                let agora = Instant::now();
+                *v = Voo { h, volta: false, comeco: agora - Duration::from_secs_f32(IDA * t), foi: Some(agora) };
+                return;
+            }
+            // Ja chegou na tela, so falta o efeito sair da frente: segue para o pedido novo.
+            if mostrar || !v.volta {
+                return;
+            }
         }
         self.terminar();
         self.desarmar();
-        let j = if mostrar { self.lugares.get(&h).copied() } else { moldura(HWND(h as _)) };
+        let j = if mostrar { self.lugares.get(&h).copied().or_else(|| guardado(HWND(h as _))) } else { moldura(HWND(h as _)) };
         let j = j.filter(|_| !mostrar || unsafe { IsIconic(HWND(h as _)) }.as_bool());
         let destino = j.and_then(|j| Some((j, onde(h, &j).filter(|d| !cobre(&j, &d.monitor) || de_video(&classe(HWND(h as _))))?)));
         let pronta = destino.is_some_and(|(j, d)| self.calar(h) && self.montar(h, j, &d, escuras).is_ok());
@@ -361,6 +396,7 @@ impl Genio {
     }
 
     fn andar(&mut self) {
+        self.erguer();
         let Some(v) = &mut self.voo else { return };
         let (h, volta) = (v.h, v.volta);
         let janela = HWND(h as _);
@@ -414,6 +450,16 @@ impl Genio {
         }
     }
 
+    /// Ao minimizar, o Windows chama a janela seguinte. Se ela for "sempre por cima", entra na frente do efeito no meio do voo.
+    fn erguer(&self) {
+        let Some(c) = &self.cena else { return };
+        let fica = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        unsafe {
+            let _ = SetWindowPos(c.vidro, Some(HWND_TOPMOST), 0, 0, 0, 0, fica);
+            let _ = SetWindowPos(self.over, Some(c.vidro), 0, 0, 0, 0, fica);
+        }
+    }
+
     /// A janela que volta aparece minuscula, e depois vazia, ate se redesenhar: o efeito fica com a ultima imagem boa dela.
     fn congelar(&self) {
         let p = DWM_THUMBNAIL_PROPERTIES { dwFlags: 0x100000, ..Default::default() };
@@ -443,10 +489,15 @@ impl Genio {
     fn armar(&mut self, onde: &impl Fn(isize, &RECT) -> Option<Destino>, p: POINT, apertado: bool, escuras: bool, agora: Instant) {
         if let Some(a) = &mut self.armada {
             // Em tela cheia o pedido vem do teclado: Windows com seta para baixo, D ou M.
-            let pediu = if a.cheia { [VK_DOWN, VK_D, VK_M].iter().any(|t| unsafe { GetAsyncKeyState(t.0 as i32) } < 0) } else { a.certo && apertado };
+            let pediu = if a.cheia { [VK_DOWN, VK_D, VK_M].iter().any(|t| unsafe { GetAsyncKeyState(t.0 as i32) } < 0) } else { apertado };
             if pediu && a.coberta.is_none() {
                 a.coberta = Some(agora);
-                self.desenhar(0.0, 1.0);
+                let (h, j, certo) = (a.h, a.j, a.certo || a.cheia);
+                // Montar so aqui, e nao quando o ponteiro passa: a caminho do maximizar isso fazia a animacao dele engasgar.
+                let pronta = self.cena.as_ref().is_some_and(|c| c.h == h) || onde(h, &j).is_some_and(|d| self.montar(h, j, &d, escuras).is_ok());
+                if pronta {
+                    self.desenhar(0.0, if certo { 1.0 } else { 0.0 });
+                }
                 return;
             }
             match a.coberta {
@@ -455,12 +506,17 @@ impl Genio {
                     return;
                 }
                 // Soltou agora: a janela tem um instante para sumir.
-                Some(t) if agora - t < PACIENCIA => return,
+                Some(t) if agora - t < PACIENCIA => {
+                    if agora - t > COBRE && self.cena.is_some() {
+                        self.desenhar(0.0, 0.0);
+                    }
+                    return;
+                }
                 Some(_) => return self.desarmar(),
                 None => {}
             }
         }
-        if self.olhou.is_some_and(|(q, t)| q == p && agora - t < Duration::from_millis(250) || agora - t < Duration::from_millis(6)) {
+        if self.olhou.is_some_and(|(q, t)| q == p && agora - t < Duration::from_millis(if self.armada.is_some() { 250 } else { 40 }) || agora - t < Duration::from_millis(6)) {
             return;
         }
         self.olhou = Some((p, agora));
@@ -472,7 +528,7 @@ impl Genio {
         self.desarmar();
         if self.calar(h) {
             self.armada = Some(Armada { h, j, certo, coberta: None, cheia });
-            if (certo || cheia) && self.montar(h, j, &d, escuras).is_ok() {
+            if cheia && self.montar(h, j, &d, escuras).is_ok() {
                 self.desenhar(0.0, 0.0);
             }
         }
@@ -495,6 +551,10 @@ impl Genio {
             if (p.x as f32) < j.right as f32 - BOTOES.0 * e || p.x >= j.right || p.y < j.top || p.y as f32 >= j.top as f32 + BOTOES.1 * e {
                 return None;
             }
+            // Onde o minimizar fica em quase todo programa. A direita dele estao o maximizar e o fechar.
+            let botoes = if GetWindowLongW(h, GWL_STYLE) as u32 & WS_MAXIMIZEBOX.0 != 0 { 2.0 } else { 1.0 };
+            let fim = (j.right - p.x) as f32 / e;
+            let (depois, perto) = (fim < botoes * BOTAO - 4.0, fim < (botoes + 1.0) * BOTAO + 12.0);
             let ponto = LPARAM((p.y as i16 as u16 as isize) << 16 | p.x as i16 as u16 as isize);
             let perguntar = |h: HWND| {
                 let mut r = 0usize;
@@ -503,15 +563,20 @@ impl Genio {
             let certo = if let Some(m) = no_titulo_do_windows(h, p) {
                 m.then_some(true)?
             } else {
-                let mut r = perguntar(embaixo)?;
-                if r == HTTRANSPARENT && embaixo != h {
-                    r = perguntar(h)?;
+                let mut r = perguntar(embaixo);
+                if r == Some(HTTRANSPARENT) && embaixo != h {
+                    r = perguntar(h);
                 }
-                // Quem desenha os proprios botoes nem sempre diz qual e qual.
-                if r != HTMINBUTTON as i32 && r != HTCLIENT as i32 {
-                    return None;
+                // Quem desenha os proprios botoes nem sempre diz qual e qual, e alguns demoram a responder quando o ponteiro acaba de chegar.
+                match r {
+                    Some(r) if r == HTMINBUTTON as i32 => true,
+                    Some(r) if r == HTMAXBUTTON as i32 || r == HTCLOSE as i32 => return None,
+                    // Em cima do maximizar a animacao do Windows tem de continuar ligada.
+                    _ if depois => return None,
+                    Some(r) if r == HTCLIENT as i32 => false,
+                    _ if perto => false,
+                    _ => return None,
                 }
-                r == HTMINBUTTON as i32
             };
             let d = onde(h.0 as isize, &j)?;
             (!cobre(&j, &d.monitor) || de_video(&classe(h))).then_some((h.0 as isize, j, d, certo, false))
@@ -597,7 +662,7 @@ impl Genio {
             let ((x0, y0), (x1, y1)) = (deitar(d.lado, (j.left as f32 - ox, j.top as f32 - oy)), deitar(d.lado, (j.right as f32 - ox, j.bottom as f32 - oy)));
             let (cx, cy) = deitar(d.lado, (d.centro.0 - ox, d.centro.1 - oy));
             let forma = Forma { j: [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)], alvo: (cx, cy, d.largura) };
-            self.cena = Some(Cena { h, forma, antes: virar(d.lado, w, a), depois: levantar(d.lado), tiras: Vec::with_capacity(FATIAS), minis: Vec::with_capacity(FATIAS) });
+            self.cena = Some(Cena { h, vidro: d.vidro, forma, antes: virar(d.lado, w, a), depois: levantar(d.lado), tiras: Vec::with_capacity(FATIAS), minis: Vec::with_capacity(FATIAS) });
             let c = self.cena.as_mut().unwrap();
             let jan = HWND(h as _);
             let props = DWM_THUMBNAIL_PROPERTIES {
