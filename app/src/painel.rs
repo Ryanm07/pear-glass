@@ -1,10 +1,10 @@
 //! Janela de ajustes, feita do mesmo vidro. Mexeu num controle, a barra muda na hora.
 use crate::{
     ajustes::Ajustes,
-    dock::{lado::{LADOS, Lado}, teclado},
-    gpu::{Constantes, Desenho, Gpu, Superficie, Textura},
+    dock::{cardapio::{Cardapio, Opcao}, lado::{LADOS, Lado}, teclado},
+    gpu::{Constantes, Desenho, Gpu, Prateleira, Superficie, Textura},
     janela::{self, Texto},
-    opcoes::fala,
+    linguas::{LINGUAS, fala},
     volume::Mola,
 };
 use std::cell::RefCell;
@@ -46,8 +46,12 @@ const BOTAO_X: [f32; 2] = [L / 2.0 - 84.0, L / 2.0 + 84.0];
 const BOTAO_MEIO: f32 = 78.0;
 const FECHAR: (f32, f32) = (L - 46.0, 46.0);
 
+/// Escolha da lingua, na linha do nome do programa: comeco, fim e altura.
+const LINGUA: (f32, f32, f32) = (C0, L - 74.0, 46.0);
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Alvo {
+    Lingua,
     Trilho(usize),
     Roda,
     Chave(usize),
@@ -83,13 +87,15 @@ fn indice(a: Alvo) -> usize {
         Alvo::Desfazer => 11,
         Alvo::Fechar => 12,
         Alvo::Roda => 13,
+        // Sem anel no shader: em foco, o proprio texto muda.
+        Alvo::Lingua => 34,
     }
 }
 /// Ordem do Tab. Os quatro lados sao uma parada so; o monitor tambem.
-const ORDEM: [Alvo; 30] = [
+const ORDEM: [Alvo; 31] = [
     Alvo::Chave(12), Alvo::Trilho(0), Alvo::Trilho(1), Alvo::Trilho(2), Alvo::Trilho(3), Alvo::Trilho(4), Alvo::Trilho(6),
     Alvo::Chave(0), Alvo::Chave(1), Alvo::Chave(2), Alvo::Chave(3), Alvo::Chave(5), Alvo::Chave(4), Alvo::Chave(9), Alvo::Chave(13), Alvo::Trilho(8),
-    Alvo::Padrao, Alvo::Desfazer, Alvo::Fechar, Alvo::Roda, Alvo::Trilho(5), Alvo::Chave(14), Alvo::Chave(10), Alvo::Chave(6), Alvo::Chave(8), Alvo::Lado(0), Alvo::Trilho(7), Alvo::Chave(7), Alvo::Onde(0), Alvo::Chave(11),
+    Alvo::Padrao, Alvo::Desfazer, Alvo::Lingua, Alvo::Fechar, Alvo::Roda, Alvo::Trilho(5), Alvo::Chave(14), Alvo::Chave(10), Alvo::Chave(6), Alvo::Chave(8), Alvo::Lado(0), Alvo::Trilho(7), Alvo::Chave(7), Alvo::Onde(0), Alvo::Chave(11),
 ];
 
 /// Qual dos tres botoes do monitor vale. Sem dock nenhuma, o que ela usaria.
@@ -146,7 +152,11 @@ pub struct Painel {
     outra: bool,
     abre: Mola,
     inicia: bool,
-    escrito: Option<([u32; 9], String, [bool; 9])>,
+    /// A lista de linguas, o pedido de abrir e a que foi escolhida nela.
+    lista: Option<(Cardapio, Prateleira)>,
+    abrir: bool,
+    escolheu: Option<u8>,
+    escrito: Option<([u32; 10], String, [bool; 10])>,
 }
 
 unsafe extern "system" fn janela_painel(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -205,6 +215,15 @@ fn serve(area: &RECT, j: &RECT, tela: &RECT) -> bool {
     eixo(j.left, j.right, tela.left, tela.right, area.left, area.right) && eixo(j.top, j.bottom, tela.top, tela.bottom, area.top, area.bottom)
 }
 
+/// Em algumas linguas a frase e comprida: a letra diminui um pouco para nao encostar no controle.
+fn caber(texto: &str, fonte: PCWSTR, altura: i32, peso: i32, largura: i32) -> i32 {
+    // Curta de sobra: nem precisa medir.
+    if texto.chars().count() as i32 * altura <= largura {
+        return altura;
+    }
+    (altura * 7 / 10..=altura).rev().find(|a| janela::medir(texto, fonte, *a, peso) <= largura).unwrap_or(altura * 7 / 10)
+}
+
 impl Painel {
     /// `onde`: posicao anterior, ou `None` para abrir no centro do monitor da barra.
     pub fn novo(gpu: &Gpu, barra: HWND, icone: HICON, onde: Option<(i32, i32)>, aj: &Ajustes) -> Result<Self> {
@@ -252,7 +271,7 @@ impl Painel {
                 onde: Mola { x: onde_fica(aj) as f32, v: 0.0 },
                 outra,
                 abre: Mola { x: if onde.is_some() { 1.0 } else { 0.0 }, v: 0.0 },
-                inicia, escrito: None,
+                inicia, lista: None, abrir: false, escolheu: None, escrito: None,
             })
         }
     }
@@ -312,6 +331,9 @@ impl Painel {
     fn em(x: f32, y: f32) -> Option<Alvo> {
         if (x - FECHAR.0).abs() < 18.0 && (y - FECHAR.1).abs() < 18.0 {
             return Some(Alvo::Fechar);
+        }
+        if (y - LINGUA.2).abs() < 15.5 && x > LINGUA.0 && x < LINGUA.1 + 6.0 {
+            return Some(Alvo::Lingua);
         }
         if (x - RODA.0).hypot(y - RODA.1) < RODA.2 + 8.0 {
             return Some(Alvo::Roda);
@@ -391,6 +413,7 @@ impl Painel {
     fn acionar(&mut self, a: Alvo, aj: &mut Ajustes, p: &mut Pedido) {
         match a {
             Alvo::Trilho(_) | Alvo::Roda => {}
+            Alvo::Lingua => self.abrir = true,
             Alvo::Chave(0) => aj.ilhas = !aj.ilhas,
             Alvo::Chave(1) => aj.janelas = !aj.janelas,
             Alvo::Chave(2) => aj.paineis = !aj.paineis,
@@ -419,19 +442,59 @@ impl Painel {
                 p.iniciar = Some(!self.inicia);
             }
             Alvo::Padrao => {
-                *aj = Ajustes { vidro: aj.vidro, ao_vivo: aj.ao_vivo, ilhas: aj.ilhas, janelas: aj.janelas, paineis: aj.paineis, musica: aj.musica, dock: aj.dock, dock2: aj.dock2, lupa: aj.lupa, idioma: aj.idioma, lado: aj.lado, tamanho: aj.tamanho, encolhe: aj.encolhe, pastas: aj.pastas, configuracoes: aj.configuracoes, luz: aj.luz, genio: aj.genio, ..Default::default() };
+                *aj = Ajustes { vidro: aj.vidro, ao_vivo: aj.ao_vivo, ilhas: aj.ilhas, janelas: aj.janelas, paineis: aj.paineis, musica: aj.musica, dock: aj.dock, dock2: aj.dock2, lupa: aj.lupa, idioma: aj.idioma, lado: aj.lado, tamanho: aj.tamanho, encolhe: aj.encolhe, pastas: aj.pastas, configuracoes: aj.configuracoes, luz: aj.luz, genio: aj.genio, lingua: aj.lingua, ..Default::default() };
             }
             Alvo::Desfazer => p.desfazer = true,
             Alvo::Fechar => p.fechar = true,
         }
     }
 
+    /// A lista de linguas embaixo do nome dela, no mesmo vidro do menu da dock.
+    fn nova_lista(&self, gpu: &Gpu, agora: u8) -> Result<(Cardapio, Prateleira)> {
+        let nomes = std::iter::once(fala("Automático", "Automatic")).chain(LINGUAS.iter().map(|l| l.2));
+        let mut ops: Vec<Opcao> = nomes.enumerate().map(|(i, n)| Some((i, if i == agora as usize { format!("{n}  ✓") } else { n.to_owned() }))).collect();
+        ops.insert(1, None);
+        let o = self.posicao();
+        let p = POINT { x: o.0 + ((LINGUA.1 - 66.0) * self.esc) as i32, y: o.1 + ((LINGUA.2 + 14.0) * self.esc) as i32 };
+        let mon = janela::monitor(unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) });
+        Ok((Cardapio::novo(gpu, String::new(), &ops, p, Lado::Cima, mon, self.esc)?, gpu.prateleira(4, 1)?))
+    }
+    fn lista_aberta(&self) -> bool {
+        self.lista.as_ref().is_some_and(|l| l.0.aberto())
+    }
+    fn fechar_lista(&mut self) {
+        self.lista.iter_mut().for_each(|l| l.0.fechar());
+    }
+    /// Abre, desenha e fecha a lista. Se ela falhar a janela continua.
+    fn cuidar_lista(&mut self, gpu: &Gpu, dt: f32, claro: bool, aj: &Ajustes, p: POINT, clicou: bool) -> bool {
+        if std::mem::take(&mut self.abrir) {
+            self.lista = self.nova_lista(gpu, aj.lingua).inspect_err(|e| crate::registrar(&format!("lista de linguas: {e}"))).ok();
+            return true;
+        }
+        let Some((m, pr)) = &mut self.lista else { return false };
+        if let Some(n) = m.ouvir(p, clicou) {
+            self.escolheu = Some(n as u8);
+        }
+        let r = m.quadro(gpu, dt, claro, aj, pr);
+        if m.acabou() || r.is_err() {
+            self.lista = None;
+            gpu.liberar();
+            return true;
+        }
+        r.unwrap_or(false) || self.escolheu.is_some()
+    }
+
     /// Aplica o que o usuario fez desde o ultimo quadro.
     pub fn atender(&mut self, aj: &mut Ajustes) -> Pedido {
         let mut p = Pedido::default();
+        if let Some(n) = self.escolheu.take() {
+            (aj.lingua, self.suja) = (n, true);
+        }
         for e in FILA.with(|f| std::mem::take(&mut *f.borrow_mut())) {
             self.suja = true;
             match e {
+                // Com a lista aberta o clique so fecha ela.
+                Evento::Aperta(..) if self.lista_aberta() => self.fechar_lista(),
                 Evento::Aperta(x, y) => {
                     let (x, y) = (x / self.esc, y / self.esc);
                     self.foco = None;
@@ -482,6 +545,7 @@ impl Painel {
     fn tecla(&mut self, t: VIRTUAL_KEY, aj: &mut Ajustes, p: &mut Pedido) {
         let n = ORDEM.len();
         match t {
+            VK_ESCAPE if self.lista_aberta() => self.fechar_lista(),
             VK_ESCAPE => p.fechar = true,
             VK_TAB => {
                 let volta = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
@@ -514,6 +578,9 @@ impl Painel {
                 } else if let Alvo::Onde(_) = ORDEM[i] {
                     let i = onde_fica(aj);
                     self.acionar(Alvo::Onde(if t == VK_RIGHT || t == VK_DOWN { (i + 1).min(2) } else { i.saturating_sub(1) }), aj, p);
+                } else if ORDEM[i] == Alvo::Lingua {
+                    let n = LINGUAS.len() as u8 + 1;
+                    aj.lingua = (aj.lingua + if t == VK_RIGHT || t == VK_DOWN { 1 } else { n - 1 }) % n;
                 } else if let Alvo::Lado(_) = ORDEM[i] {
                     let passo = if t == VK_RIGHT || t == VK_DOWN { 1 } else { 3 };
                     aj.lado = LADOS[(aj.lado as usize + passo) % 4];
@@ -536,7 +603,7 @@ impl Painel {
     /// `escuras`: as janelas do Windows estao no tema escuro; no claro as pastas ficam sem vidro.
     /// `outra`: ha barra do Windows em outro monitor, que continua la com a dock ligada.
     fn escrever(&mut self, gpu: &Gpu, aj: &Ajustes, outra: bool, escuras: bool) {
-        let pct = [aj.transparencia, aj.borda, aj.profundidade, aj.cor, aj.brilho, aj.tinta, aj.iniciar, aj.fator(), aj.fosco_pasta].map(|v| (v * 100.0).round() as u32);
+        let pct = [aj.transparencia, aj.borda, aj.profundidade, aj.cor, aj.brilho, aj.tinta, aj.iniciar, aj.fator(), aj.fosco_pasta, aj.lingua as f32].map(|v| (v * 100.0).round() as u32);
         let [vm, vd, az] = aj.rgb().map(|v| (v * 255.0).round() as u8);
         let nome = if pct[5] == 0 { fala("Sem cor", "No color").to_owned() } else { format!("#{vm:02X}{vd:02X}{az:02X}") };
         // Nos outros lados ela se recolhe, nao encolhe.
@@ -544,7 +611,8 @@ impl Painel {
         let encolher = dock && aj.lado == Lado::Baixo;
         // Com um teclado so nao ha idioma para mostrar.
         let idioma = dock && teclado::varios();
-        let agora = Some((pct, nome.clone(), [aj.dock, aj.dock2, outra, encolher, idioma, escuras, aj.pastas, aj.vidro, aj.configuracoes]));
+        let em_foco = self.foco.is_some_and(|i| ORDEM[i] == Alvo::Lingua);
+        let agora = Some((pct, nome.clone(), [aj.dock, aj.dock2, outra, encolher, idioma, escuras, aj.pastas, aj.vidro, aj.configuracoes, em_foco]));
         if self.escrito == agora {
             return;
         }
@@ -552,7 +620,7 @@ impl Painel {
         let e = self.esc;
         let fonte = w!("Segoe UI Variable Text");
         let t = |texto: &str, y: f32, altura: f32, peso: i32, lado, tom: u8, x0: f32, x1: f32| Texto {
-            texto: texto.into(), fonte, altura: (altura * e).round() as i32, peso, lado, tom,
+            texto: texto.into(), fonte, altura: caber(texto, fonte, (altura * e).round() as i32, peso, ((x1 - x0) * e) as i32), peso, lado, tom,
             caixa: RECT {
                 left: (x0 * e) as i32, right: (x1 * e) as i32,
                 top: ((y - 14.0) * e) as i32, bottom: ((y + 14.0) * e) as i32,
@@ -562,36 +630,37 @@ impl Painel {
         let so = |sim: bool| if aj.vidro && sim { 255 } else { 110 };
         let fosca = (aj.pastas || aj.configuracoes) && escuras;
         let mut v = vec![
-            t(fala("Cor do vidro", "Glass color"), 103.0, 14.0, 600, DT_LEFT, 255, C0 - 6.0, C1),
+            t(fala("Cor do vidro", "Glass color"), 103.0, 14.0, 600, DT_LEFT, 255, C0 - 6.0, C1 - 78.0),
             t(&nome, 103.0, 14.0, 600, DT_RIGHT, 215, C0, C1 + 6.0),
+            t(&format!("{}{}: {}  ▾", if em_foco { "› " } else { "" }, fala("Idioma", "Language"), if aj.lingua == 0 { fala("Automático", "Automatic") } else { LINGUAS[aj.lingua as usize - 1].2 }), LINGUA.2, 14.0, 500, DT_RIGHT, if em_foco { 255 } else { 215 }, LINGUA.0, LINGUA.1),
             t("Pear Glass", 46.0, 20.0, 600, DT_LEFT, 255, X0 - 6.0, X1),
             t(fala("Barra, volume, Iniciar, painéis e pastas de vidro", "Glass taskbar, volume, Start, panels and folders"), 69.0, 12.0, 400, DT_LEFT, 180, X0 - 6.0, X1),
             t(fala("Fosco", "Frosted"), TRILHOS[0].2 + 25.0, 12.0, 400, DT_LEFT, 180, X0 - 6.0, X1),
             t(fala("Cristal", "Clear"), TRILHOS[0].2 + 25.0, 12.0, 400, DT_RIGHT, 180, X0, X1 + 6.0),
-            t(if aj.dock && outra && !aj.dock2 { fala("Ilhas na barra do outro monitor", "Islands on the other monitor") } else { fala("Barra em ilhas", "Taskbar islands") }, CHAVES[0].1, 14.0, 400, DT_LEFT, so(sobra_barra(aj, outra)), X0 - 6.0, X1),
-            t(fala("Janelas atrás do vidro", "Windows behind the glass"), CHAVES[1].1, 14.0, 400, DT_LEFT, 255, X0 - 6.0, X1),
-            t(fala("Vidro nos painéis", "Glass on system panels"), CHAVES[2].1, 14.0, 400, DT_LEFT, so(true), X0 - 6.0, X1),
-            t(fala("Papel de parede ao vivo", "Live wallpaper"), CHAVES[3].1, 14.0, 400, DT_LEFT, 255, X0 - 6.0, X1),
-            t(fala("Música na barra", "Music on the taskbar"), CHAVES[5].1, 14.0, 400, DT_LEFT, so(!aj.dock), X0 - 6.0, X1),
-            t(fala("Iniciar com o Windows", "Start with Windows"), CHAVES[4].1, 14.0, 400, DT_LEFT, 255, X0 - 6.0, X1),
-            t(if escuras { fala("Vidro nas pastas", "Glass on folders") } else { fala("Vidro nas pastas (só no tema escuro)", "Glass on folders (dark theme only)") }, CHAVES[9].1, 14.0, 400, DT_LEFT, so(escuras), X0 - 6.0, X1),
-            t(fala("Vidro nas Configurações", "Glass on Settings"), CHAVES[13].1, 14.0, 400, DT_LEFT, so(escuras), X0 - 6.0, X1),
-            t(fala("Luz que segue o mouse", "Light follows the mouse"), CHAVES[14].1, 14.0, 400, DT_LEFT, 255, C0 - 6.0, C1),
-            t(fala("Fosco", "Frost"), TRILHOS[8].2, 14.0, 400, DT_LEFT, so(fosca), X0 + 14.0, X1),
+            t(if aj.dock && outra && !aj.dock2 { fala("Ilhas na barra do outro monitor", "Islands on the other monitor") } else { fala("Barra em ilhas", "Taskbar islands") }, CHAVES[0].1, 14.0, 400, DT_LEFT, so(sobra_barra(aj, outra)), X0 - 6.0, X1 - 38.0),
+            t(fala("Janelas atrás do vidro", "Windows behind the glass"), CHAVES[1].1, 14.0, 400, DT_LEFT, 255, X0 - 6.0, X1 - 38.0),
+            t(fala("Vidro nos painéis", "Glass on system panels"), CHAVES[2].1, 14.0, 400, DT_LEFT, so(true), X0 - 6.0, X1 - 38.0),
+            t(fala("Papel de parede ao vivo", "Live wallpaper"), CHAVES[3].1, 14.0, 400, DT_LEFT, 255, X0 - 6.0, X1 - 38.0),
+            t(fala("Música na barra", "Music on the taskbar"), CHAVES[5].1, 14.0, 400, DT_LEFT, so(!aj.dock), X0 - 6.0, X1 - 38.0),
+            t(fala("Iniciar com o Windows", "Start with Windows"), CHAVES[4].1, 14.0, 400, DT_LEFT, 255, X0 - 6.0, X1 - 38.0),
+            t(if escuras { fala("Vidro nas pastas", "Glass on folders") } else { fala("Vidro nas pastas (só no tema escuro)", "Glass on folders (dark theme only)") }, CHAVES[9].1, 14.0, 400, DT_LEFT, so(escuras), X0 - 6.0, X1 - 38.0),
+            t(fala("Vidro nas Configurações", "Glass on Settings"), CHAVES[13].1, 14.0, 400, DT_LEFT, so(escuras), X0 - 6.0, X1 - 38.0),
+            t(fala("Luz que segue o mouse", "Light follows the mouse"), CHAVES[14].1, 14.0, 400, DT_LEFT, 255, C0 - 6.0, C1 - 38.0),
+            t(fala("Fosco", "Frost"), TRILHOS[8].2, 14.0, 400, DT_LEFT, so(fosca), X0 + 14.0, TRILHOS[8].0 - 12.0),
             t(&format!("{}%", pct[8]), TRILHOS[8].2, 14.0, 400, DT_RIGHT, if aj.vidro && fosca { 215 } else { 95 }, X0, X1 + 6.0),
-            t("Dock", CHAVES[10].1, 16.0, 600, DT_LEFT, 255, C0 - 6.0, C1),
-            t(fala("Efeito gênio ao minimizar", "Genie effect"), CHAVES[11].1, 14.0, 400, DT_LEFT, if dock { 255 } else { 110 }, C0 - 6.0, C1),
-            t(fala("Lupa na dock", "Search on the dock"), CHAVES[6].1, 14.0, 400, DT_LEFT, if dock { 255 } else { 110 }, C0 - 6.0, C1),
-            t(fala("Idioma do teclado na dock", "Keyboard language"), CHAVES[8].1, 14.0, 400, DT_LEFT, if idioma { 255 } else { 110 }, C0 - 6.0, C1),
-            t(fala("Encolher com janela cheia", "Shrink for full windows"), CHAVES[7].1, 14.0, 400, DT_LEFT, if encolher { 255 } else { 110 }, C0 - 6.0, C1),
-            t(fala("Tamanho", "Size"), TRILHOS[7].2, 14.0, 400, DT_LEFT, if dock { 255 } else { 110 }, C0 - 6.0, C1),
+            t("Dock", CHAVES[10].1, 16.0, 600, DT_LEFT, 255, C0 - 6.0, C1 - 38.0),
+            t(fala("Efeito gênio ao minimizar", "Genie effect"), CHAVES[11].1, 14.0, 400, DT_LEFT, if dock { 255 } else { 110 }, C0 - 6.0, C1 - 38.0),
+            t(fala("Lupa na dock", "Search on the dock"), CHAVES[6].1, 14.0, 400, DT_LEFT, if dock { 255 } else { 110 }, C0 - 6.0, C1 - 38.0),
+            t(fala("Idioma do teclado na dock", "Keyboard language"), CHAVES[8].1, 14.0, 400, DT_LEFT, if idioma { 255 } else { 110 }, C0 - 6.0, C1 - 38.0),
+            t(fala("Encolher com janela cheia", "Shrink for full windows"), CHAVES[7].1, 14.0, 400, DT_LEFT, if encolher { 255 } else { 110 }, C0 - 6.0, C1 - 38.0),
+            t(fala("Tamanho", "Size"), TRILHOS[7].2, 14.0, 400, DT_LEFT, if dock { 255 } else { 110 }, C0 - 6.0, TRILHOS[7].0 - 12.0),
             t(&format!("{}%", pct[7]), TRILHOS[7].2, 14.0, 400, DT_RIGHT, if dock { 215 } else { 95 }, C0, C1 + 6.0),
-            t(fala("Posição", "Position"), LADO_Y, 14.0, 400, DT_LEFT, if dock { 255 } else { 110 }, C0 - 6.0, C1),
-            t(fala("Voltar ao padrão", "Reset to default"), BOTAO_Y, 14.0, 500, DT_CENTER, 255, BOTAO_X[0] - 78.0, BOTAO_X[0] + 78.0),
-            t(fala("Desfazer e sair", "Undo and quit"), BOTAO_Y, 14.0, 500, DT_CENTER, 255, BOTAO_X[1] - 78.0, BOTAO_X[1] + 78.0),
+            t(fala("Posição", "Position"), LADO_Y, 14.0, 400, DT_LEFT, if dock { 255 } else { 110 }, C0 - 6.0, LADO_X - 4.0),
+            t(fala("Voltar ao padrão", "Reset to default"), BOTAO_Y, 14.0, 500, DT_CENTER, 255, BOTAO_X[0] - 70.0, BOTAO_X[0] + 70.0),
+            t(fala("Desfazer e sair", "Undo and quit"), BOTAO_Y, 14.0, 500, DT_CENTER, 255, BOTAO_X[1] - 70.0, BOTAO_X[1] + 70.0),
         ];
         if outra {
-            v.push(t("Monitor", ONDE_Y, 14.0, 400, DT_LEFT, if dock { 255 } else { 110 }, C0 - 6.0, ONDE_X));
+            v.push(t(fala("Monitor", "Monitor"), ONDE_Y, 14.0, 400, DT_LEFT, if dock { 255 } else { 110 }, C0 - 6.0, ONDE_X));
             for (i, nome) in [fala("Principal", "Main"), fala("Outro", "Other"), fala("Os dois", "Both")].iter().enumerate() {
                 let x = ONDE_X + i as f32 * ONDE_PASSO;
                 v.push(t(nome, ONDE_Y, 12.0, 600, DT_CENTER, if !dock { 110 } else if onde_fica(aj) == i { 255 } else { 200 }, x, x + ONDE_PASSO));
@@ -602,7 +671,7 @@ impl Painel {
             let peso = if i == 0 { 600 } else { 400 };
             let (claro, fraco) = if i == 6 && !aj.vidro { (110, 95) } else { (255, 215) };
             let (x0, x1, y) = TRILHOS[i];
-            v.push(t(nome, y - 27.0, 14.0, peso, DT_LEFT, claro, x0 - 6.0, x1));
+            v.push(t(nome, y - 27.0, 14.0, peso, DT_LEFT, claro, x0 - 6.0, x1 - 44.0));
             v.push(t(&format!("{}%", pct[i]), y - 27.0, 14.0, peso, DT_RIGHT, fraco, x0, x1 + 6.0));
         }
         if let Some(px) = janela::escrever(self.sup.tam.0 as i32, self.sup.tam.1 as i32, &v) {
@@ -611,13 +680,18 @@ impl Painel {
     }
 
     /// Desenha se algo mudou. Devolve se ainda ha movimento.
-    pub fn quadro(&mut self, gpu: &Gpu, dt: f32, aj: &Ajustes, claro: bool, escuras: bool, cursor: POINT) -> Result<bool> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn quadro(&mut self, gpu: &Gpu, dt: f32, aj: &Ajustes, claro: bool, escuras: bool, cursor: POINT, clicou: bool) -> Result<bool> {
+        if !self.visivel() {
+            self.lista = None;
+        }
         let o = self.posicao();
         let (cx, cy) = (cursor.x - o.0, cursor.y - o.1);
         let fora = cx < 0 || cy < 0 || cx >= self.sup.tam.0 as i32 || cy >= self.sup.tam.1 as i32;
         if fora && self.preso.is_none() && self.ponteiro.take().is_some() {
             self.suja = true;
         }
+        let lista = self.cuidar_lista(gpu, dt, claro, aj, cursor, clicou);
         let mut vivo = self.abre.passo(1.0, 300.0, 24.0, dt);
         vivo |= self.chaves[0].passo(aj.ilhas as u8 as f32, 480.0, 34.0, dt);
         vivo |= self.chaves[1].passo(aj.janelas as u8 as f32, 480.0, 34.0, dt);
@@ -637,7 +711,7 @@ impl Painel {
         vivo |= self.chaves[14].passo(aj.luz as u8 as f32, 480.0, 34.0, dt);
         vivo |= self.lado.passo(aj.lado as u8 as f32, 420.0, 36.0, dt);
         if !(self.suja || vivo) || !self.visivel() {
-            return Ok(false);
+            return Ok(lista);
         }
         self.suja = false;
         let outra = crate::barra::nativas().len() > 1;
@@ -696,7 +770,7 @@ impl Painel {
             ..Default::default()
         };
         gpu.desenhar(&self.sup, Desenho::Painel, &c, &self.fundo, Some(&self.mascara))?;
-        Ok(vivo)
+        Ok(vivo || lista)
     }
 }
 
@@ -712,6 +786,7 @@ mod testes {
         for i in 0..4 {
             assert_eq!(Painel::em(LADO_X + (i as f32 + 0.5) * LADO_PASSO, LADO_Y), Some(Alvo::Lado(i)));
         }
+        assert_eq!((Painel::em(LINGUA.1 - 10.0, LINGUA.2), Painel::em(FECHAR.0, FECHAR.1)), (Some(Alvo::Lingua), Some(Alvo::Fechar)));
         // Pelo nome do programa se arrasta a janela.
         assert_eq!(Painel::em(X0 + 40.0, 46.0), None);
         for i in 0..3 {

@@ -26,6 +26,7 @@ There is no installer and no system file is changed. Open it and it applies. Qui
 | **Memory when idle** | About 70 MB of RAM, under 1% of a PC with 8 GB |
 | **Video memory when idle** | About 60 to 85 MB, taken from RAM on PCs without a dedicated card |
 | **Installer** | None: one `PearGlass.exe` file |
+| **Languages** | English, Português, Español, Français, Deutsch, Русский, 日本語, 简体中文 |
 | **Internet access** | None |
 | **Made with** | Rust, Direct3D 11 and DirectComposition |
 
@@ -54,7 +55,7 @@ There are two parts, each with its own switch in the settings. Use either one or
 - **Size**, icon magnification, search and keyboard language are up to you.
 - **Genie effect** like the one on the Mac: a window flows into its dock icon when minimized and comes back out of it. It has its own switch and is also off by default.
 
-Text appears in Portuguese or English, following Windows.
+Pear Glass speaks 8 languages: English, Portuguese, Spanish, French, German, Russian, Japanese and Simplified Chinese. It follows the language of Windows, and you can pick another one in the settings.
 
 ## Using it
 
@@ -97,6 +98,10 @@ About 70 MB of RAM when idle on the test computer, which is under 1% of a PC wit
 ### Does it work on Windows 10?
 
 No. It needs Windows 11, version 22H2 or newer.
+
+### Which languages does it support?
+
+English, Portuguese, Spanish, French, German, Russian, Japanese and Simplified Chinese. The program follows the language of Windows. To change it, open the settings and click the language name at the top. If a translation reads wrong, open an issue.
 
 ### Is it free?
 

@@ -1,6 +1,6 @@
 //! Relogio, internet e som da dock: o que a barra do Windows mostrava no canto, em dois icones de vidro.
 use super::teclado::{self, Teclado};
-use crate::{janela::{self, Texto}, opcoes::fala};
+use crate::{janela::{self, Texto}, linguas::fala};
 use windows::{
     Win32::{
         Foundation::*,
@@ -45,7 +45,7 @@ impl Estado {
         };
         match self.som {
             Some((_, true)) => format!("{r}, {}", fala("sem som", "muted")),
-            Some((n, _)) => format!("{r}, volume {n}%"),
+            Some((n, _)) => format!("{r}, {} {n}%", fala("volume", "volume")),
             None => r.to_owned(),
         }
     }
