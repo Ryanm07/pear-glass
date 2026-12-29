@@ -1,0 +1,4 @@
+target/
+referencias/
+*.exe
+.claude/
